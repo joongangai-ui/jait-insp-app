@@ -73,6 +73,7 @@ public class MainActivity extends AppCompatActivity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        webUA = s.getUserAgentString();   // ★ v1.8.1: 화면(UI) 스레드에서 미리 읽어 둠 — 공유 요청은 다른 스레드에서 오므로 거기서 web 을 건드리면 안 됨
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
@@ -356,6 +357,7 @@ public class MainActivity extends AppCompatActivity {
 
     /* ★ v1.8.0: 공유 — 웹에서 [{url,name,mime}] 목록을 받아 로그인 실은 채 앱 임시 폴더로 받고 시스템 공유 창을 띄움 */
     private volatile boolean sharing = false;
+    private volatile String webUA = null;
     private void startShare(String json) {
         if (sharing) return;
         final List<String[]> items = new ArrayList<>();
@@ -374,7 +376,7 @@ public class MainActivity extends AppCompatActivity {
         if (items.isEmpty()) { runOnUiThread(() -> Toast.makeText(this, "공유할 파일이 없습니다", Toast.LENGTH_SHORT).show()); return; }
         sharing = true;
         runOnUiThread(() -> Toast.makeText(this, "공유 준비 중… (" + items.size() + "개)", Toast.LENGTH_SHORT).show());
-        final String ua = web.getSettings().getUserAgentString();
+        final String ua = webUA;   // ★ v1.8.1: 1.8.0 은 여기서 web.getSettings() 를 JavaBridge 스레드에서 불러 예외 → 공유 창이 안 열렸음
         new Thread(() -> {
             ArrayList<Uri> uris = new ArrayList<>(); List<String> types = new ArrayList<>(); String err = null;
             try {
