@@ -115,7 +115,11 @@ public class MainActivity extends AppCompatActivity {
             public void retry() { runOnUiThread(() -> web.loadUrl(START_URL)); }
             // ★ v1.7.0: 웹이 '앱 안 내려받기(로그인 유지)'가 되는 판인지 확인용 — 값만 돌려줌(권한·자료 접근 없음)
             @android.webkit.JavascriptInterface
-            public int saveVer() { return 1; }
+            public int saveVer() { return 2; }   // 2 = v1.8.0: 공유(카톡·문자 등) 가능
+            // ★ v1.8.0(12-03): 보고서 파일을 앱의 로그인(쿠키)으로 받아 휴대폰 '공유' 창(카톡·문자·메일 등)으로 넘김.
+            //   허용: https://jaitpms.com 의 /printer-monitor/ 주소만 · 최대 5개 · 파일당 50MB. 받은 파일은 앱 임시 폴더(남에게 안 보임)에만 둠.
+            @android.webkit.JavascriptInterface
+            public void shareFiles(String json) { startShare(json); }
         }, "JAITApp");
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -348,6 +352,81 @@ public class MainActivity extends AppCompatActivity {
         IntentFilter f = new IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(dlReceiver, f, Context.RECEIVER_EXPORTED);
         else registerReceiver(dlReceiver, f);
+    }
+
+    /* ★ v1.8.0: 공유 — 웹에서 [{url,name,mime}] 목록을 받아 로그인 실은 채 앱 임시 폴더로 받고 시스템 공유 창을 띄움 */
+    private volatile boolean sharing = false;
+    private void startShare(String json) {
+        if (sharing) return;
+        final List<String[]> items = new ArrayList<>();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(json);
+            for (int i = 0; i < a.length() && i < 5; i++) {
+                org.json.JSONObject o = a.getJSONObject(i);
+                String u = o.optString("url", "");
+                Uri pu = Uri.parse(u);
+                if (!"https".equals(pu.getScheme()) || !"jaitpms.com".equalsIgnoreCase(pu.getHost())
+                        || pu.getPath() == null || !pu.getPath().startsWith("/printer-monitor/")) continue;   // 자사 주소만
+                String mt = o.optString("mime", "");
+                items.add(new String[]{u, safeName(o.optString("name", "")), mt.isEmpty() ? "application/octet-stream" : mt});
+            }
+        } catch (Exception e) { items.clear(); }
+        if (items.isEmpty()) { runOnUiThread(() -> Toast.makeText(this, "공유할 파일이 없습니다", Toast.LENGTH_SHORT).show()); return; }
+        sharing = true;
+        runOnUiThread(() -> Toast.makeText(this, "공유 준비 중… (" + items.size() + "개)", Toast.LENGTH_SHORT).show());
+        final String ua = web.getSettings().getUserAgentString();
+        new Thread(() -> {
+            ArrayList<Uri> uris = new ArrayList<>(); List<String> types = new ArrayList<>(); String err = null;
+            try {
+                File dir = new File(getCacheDir(), "share");
+                if (dir.isDirectory()) { File[] old = dir.listFiles(); if (old != null) for (File f : old) { try { f.delete(); } catch (Exception ignored) {} } }   // 지난 공유 파일 정리
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("임시 폴더를 만들 수 없습니다");
+                for (String[] it : items) {
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(it[0]).openConnection();
+                    c.setConnectTimeout(15000); c.setReadTimeout(60000); c.setInstanceFollowRedirects(false);
+                    String ck = CookieManager.getInstance().getCookie(it[0]);
+                    if (ck != null && !ck.isEmpty()) c.setRequestProperty("Cookie", ck);
+                    if (ua != null) c.setRequestProperty("User-Agent", ua);
+                    int code = c.getResponseCode();
+                    if (code != 200) { c.disconnect(); throw new Exception("서버 응답 " + code + " (다시 로그인 후 시도)"); }
+                    String name = it[1];
+                    if (name.isEmpty() || name.equals("download")) name = safeName(fileNameOf(it[0], c.getHeaderField("Content-Disposition"), it[2]));
+                    File out = new File(dir, name);
+                    long total = 0;
+                    try (java.io.InputStream in = c.getInputStream(); java.io.FileOutputStream fo = new java.io.FileOutputStream(out)) {
+                        byte[] buf = new byte[65536]; int n;
+                        while ((n = in.read(buf)) > 0) { total += n; if (total > 50L * 1024 * 1024) throw new Exception("파일이 너무 큽니다"); fo.write(buf, 0, n); }
+                    } finally { c.disconnect(); }
+                    uris.add(FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", out));
+                    types.add(it[2]);
+                }
+            } catch (Exception e) { err = (e.getMessage() == null ? "연결 오류" : e.getMessage()); }
+            final String fe = err;
+            runOnUiThread(() -> {
+                sharing = false;
+                if (fe != null || uris.isEmpty()) { Toast.makeText(this, "공유 준비 실패: " + (fe == null ? "파일 없음" : fe), Toast.LENGTH_LONG).show(); return; }
+                try {
+                    Intent si;
+                    if (uris.size() == 1) {
+                        si = new Intent(Intent.ACTION_SEND);
+                        si.setType(types.get(0));
+                        si.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+                    } else {
+                        si = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                        boolean same = true; for (String t : types) if (!t.equals(types.get(0))) same = false;
+                        si.setType(same ? types.get(0) : "*/*");
+                        si.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+                    }
+                    android.content.ClipData cd = android.content.ClipData.newRawUri("", uris.get(0));
+                    for (int i = 1; i < uris.size(); i++) cd.addItem(new android.content.ClipData.Item(uris.get(i)));
+                    si.setClipData(cd);
+                    si.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(si, "보내기"));
+                } catch (Exception e) {
+                    Toast.makeText(this, "공유 창을 열 수 없습니다", Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
     }
 
     private static String fileNameOf(String url, String cd, String mime) {
