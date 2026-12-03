@@ -113,6 +113,9 @@ public class MainActivity extends AppCompatActivity {
         web.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface
             public void retry() { runOnUiThread(() -> web.loadUrl(START_URL)); }
+            // ★ v1.7.0: 웹이 '앱 안 내려받기(로그인 유지)'가 되는 판인지 확인용 — 값만 돌려줌(권한·자료 접근 없음)
+            @android.webkit.JavascriptInterface
+            public int saveVer() { return 1; }
         }, "JAITApp");
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -131,15 +134,12 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // 다운로드(첨부파일 저장)는 시스템 다운로드 매니저로
+        // ★ v1.7.0(12-03): 내려받기 = 앱의 로그인(쿠키)을 그대로 실어 시스템 다운로드 매니저로 '다운로드/JAIT' 폴더에 저장 → 끝나면 바로 열기.
+        //   (예전: 외부 브라우저로 넘김 → 브라우저엔 로그인이 없어 접근 거부(403) — NAS 보고서·첨부파일 내려받기 실패 원인)
         web.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String ua, String cd, String mime, long len) {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                } catch (Exception e) {
-                    Toast.makeText(MainActivity.this, "다운로드를 열 수 없습니다", Toast.LENGTH_SHORT).show();
-                }
+                startAppDownload(url, ua, cd, mime);
             }
         });
 
@@ -282,6 +282,89 @@ public class MainActivity extends AppCompatActivity {
         else registerReceiver(updReceiver, f);
     }
 
+    /* ★ v1.7.0: 앱 안 내려받기 — 쿠키(로그인)·브라우저 정보를 같이 보내고, 끝나면 그 파일을 바로 연다 */
+    private final java.util.Map<Long, String[]> dlJobs = new java.util.HashMap<>();
+    private BroadcastReceiver dlReceiver;
+
+    private void startAppDownload(String url, String ua, String cd, String mime) {
+        try {
+            Uri u = Uri.parse(url);
+            String sc = u.getScheme();
+            if (sc == null || !(sc.equals("https") || sc.equals("http"))) {
+                Toast.makeText(this, "이 파일은 앱에서 바로 받을 수 없습니다(PC에서 받아 주세요)", Toast.LENGTH_LONG).show();
+                return;
+            }
+            String name = safeName(fileNameOf(url, cd, mime));
+            String mt = (mime == null || mime.isEmpty()) ? "application/octet-stream" : mime;
+            android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            android.app.DownloadManager.Request req = new android.app.DownloadManager.Request(u);
+            String ck = CookieManager.getInstance().getCookie(url);   // 같은 주소(도메인)의 쿠키만 나옴
+            if (ck != null && !ck.isEmpty()) req.addRequestHeader("Cookie", ck);
+            if (ua != null && !ua.isEmpty()) req.addRequestHeader("User-Agent", ua);
+            req.setMimeType(mt);
+            req.setTitle(name);
+            req.setDescription("JAIT PMS 내려받기");
+            req.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            boolean pub = Build.VERSION.SDK_INT >= 29
+                || ContextCompat.checkSelfPermission(this, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+            if (pub) req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "JAIT/" + name);
+            else req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name);   // 구형(9 이하) 저장 권한 없을 때: 앱 전용 폴더
+            registerDlReceiver();
+            long id = dm.enqueue(req);
+            synchronized (dlJobs) { dlJobs.put(id, new String[]{name, mt}); }
+            Toast.makeText(this, "내려받는 중: " + name, Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "내려받기를 시작하지 못했습니다", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void registerDlReceiver() {
+        if (dlReceiver != null) return;
+        dlReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context ctx, Intent intent) {
+                long id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                String[] job; synchronized (dlJobs) { job = dlJobs.remove(id); }
+                if (job == null) return;
+                android.app.DownloadManager dm = (android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                int st = -1;
+                try (android.database.Cursor c = dm.query(new android.app.DownloadManager.Query().setFilterById(id))) {
+                    if (c != null && c.moveToFirst()) st = c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS));
+                } catch (Exception ignored) {}
+                if (st != android.app.DownloadManager.STATUS_SUCCESSFUL) {
+                    Toast.makeText(MainActivity.this, "내려받기 실패: " + job[0] + " (다시 로그인 후 시도하거나 PC에서 받아 주세요)", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                try {
+                    Uri fu = dm.getUriForDownloadedFile(id);
+                    Intent v = new Intent(Intent.ACTION_VIEW);
+                    v.setDataAndType(fu, job[1]);
+                    v.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(Intent.createChooser(v, job[0]));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "저장됨: 다운로드/JAIT/" + job[0] + " (열 수 있는 앱이 없습니다)", Toast.LENGTH_LONG).show();
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(dlReceiver, f, Context.RECEIVER_EXPORTED);
+        else registerReceiver(dlReceiver, f);
+    }
+
+    private static String fileNameOf(String url, String cd, String mime) {
+        if (cd != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("filename\\*\\s*=\\s*UTF-8''([^;]+)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(cd);
+            if (m.find()) { try { return java.net.URLDecoder.decode(m.group(1).trim(), "UTF-8"); } catch (Exception ignored) {} }
+        }
+        return android.webkit.URLUtil.guessFileName(url, cd, mime);
+    }
+
+    private static String safeName(String n) {
+        if (n == null || n.trim().isEmpty()) n = "download";
+        n = n.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_").trim();
+        if (n.startsWith(".")) n = "_" + n;
+        return n.length() > 120 ? n.substring(n.length() - 120) : n;
+    }
+
     private void openFileChooser(WebChromeClient.FileChooserParams params) {
         // 갤러리/문서 선택
         Intent content = new Intent(Intent.ACTION_GET_CONTENT);
@@ -380,6 +463,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        try { if (dlReceiver != null) unregisterReceiver(dlReceiver); } catch (Exception ignored) {}
         super.onDestroy();
         if (updReceiver != null) { try { unregisterReceiver(updReceiver); } catch (Exception ignored) {} updReceiver = null; }
     }
