@@ -1,6 +1,6 @@
 {
-  "versionCode": 10,
-  "versionName": "1.8.1",
-  "url": "https://github.com/joongangai-ui/jait-insp-app/releases/download/v1.8.1/JAIT-PMS.apk",
-  "notes": "보고서 공유 창이 열리지 않던 오류를 고쳤습니다. NAS 보고서에서 PDF·워드·이미지 또는 '한 번에 보내기'를 누르면 카톡·문자 등으로 바로 보낼 수 있습니다."
+  "versionCode": 11,
+  "versionName": "1.8.2",
+  "url": "https://github.com/joongangai-ui/jait-insp-app/releases/download/v1.8.2/JAIT-PMS.apk",
+  "notes": "현장 A/S 등록 후 「카톡으로」를 누르면 공유 창이 열립니다. 카카오톡 → 보낼 대화방을 고르면 보고 문구가 바로 들어갑니다(붙여넣기 필요 없음)."
 }
