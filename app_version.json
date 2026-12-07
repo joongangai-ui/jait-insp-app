@@ -1,6 +1,6 @@
 {
-  "versionCode": 11,
-  "versionName": "1.8.2",
-  "url": "https://github.com/joongangai-ui/jait-insp-app/releases/download/v1.8.2/JAIT-PMS.apk",
-  "notes": "현장 A/S 등록 후 「카톡으로」를 누르면 공유 창이 열립니다. 카카오톡 → 보낼 대화방을 고르면 보고 문구가 바로 들어갑니다(붙여넣기 필요 없음)."
+  "versionCode": 12,
+  "versionName": "1.8.3",
+  "url": "https://github.com/joongangai-ui/jait-insp-app/releases/download/v1.8.3/JAIT-PMS.apk",
+  "notes": "현장 A/S 「카톡으로 보내기」에서 사진과 보고 문구를 한 번에 공유 창으로 보냅니다(등록 전·후 모두, 최대 10장)."
 }
