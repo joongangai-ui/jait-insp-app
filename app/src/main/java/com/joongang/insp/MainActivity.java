@@ -140,7 +140,6 @@ public class MainActivity extends AppCompatActivity {
                 });
             }
             // ★ v1.8.2: 카카오톡 앱만 실행(문구는 웹에서 복사해 둠)
-            @android.webkit.JavascriptInterface
             // ★ v1.8.3(12-07): 휴대폰에 있는 현장 사진(웹이 넘겨준 그림 자료)을 문구와 함께 공유 창으로 → 카카오톡 → 대화방 선택 → 보내기.
             //   그림(image/*)만 · 최대 10장 · 장당 10MB · 앱 임시 폴더(cache/share, 남에게 안 보임)에만 둠 · 자사 주소를 연 상태에서만 동작.
             @android.webkit.JavascriptInterface
@@ -152,6 +151,7 @@ public class MainActivity extends AppCompatActivity {
                     startShareLocal(js);
                 });
             }
+            @android.webkit.JavascriptInterface
             public void openKakao() {
                 runOnUiThread(() -> {
                     try {
