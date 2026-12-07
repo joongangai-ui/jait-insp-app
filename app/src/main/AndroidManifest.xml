@@ -17,6 +17,11 @@
 
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
 
+    <!-- v1.8.2: 카카오톡 실행 확인용(안드로이드 11 이상 패키지 공개 범위) -->
+    <queries>
+        <package android:name="com.kakao.talk"/>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
