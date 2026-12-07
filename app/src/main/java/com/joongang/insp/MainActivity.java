@@ -116,7 +116,7 @@ public class MainActivity extends AppCompatActivity {
             public void retry() { runOnUiThread(() -> web.loadUrl(START_URL)); }
             // ★ v1.7.0: 웹이 '앱 안 내려받기(로그인 유지)'가 되는 판인지 확인용 — 값만 돌려줌(권한·자료 접근 없음)
             @android.webkit.JavascriptInterface
-            public int saveVer() { return 3; }   // 2 = v1.8.0: 공유(카톡·문자 등) 가능
+            public int saveVer() { return 4; }   // 4 = v1.8.3: 사진+문구 공유(shareImages)   // 2 = v1.8.0: 공유(카톡·문자 등) 가능
             // ★ v1.8.0(12-03): 보고서 파일을 앱의 로그인(쿠키)으로 받아 휴대폰 '공유' 창(카톡·문자·메일 등)으로 넘김.
             //   허용: https://jaitpms.com 의 /printer-monitor/ 주소만 · 최대 5개 · 파일당 50MB. 받은 파일은 앱 임시 폴더(남에게 안 보임)에만 둠.
             @android.webkit.JavascriptInterface
@@ -141,6 +141,17 @@ public class MainActivity extends AppCompatActivity {
             }
             // ★ v1.8.2: 카카오톡 앱만 실행(문구는 웹에서 복사해 둠)
             @android.webkit.JavascriptInterface
+            // ★ v1.8.3(12-07): 휴대폰에 있는 현장 사진(웹이 넘겨준 그림 자료)을 문구와 함께 공유 창으로 → 카카오톡 → 대화방 선택 → 보내기.
+            //   그림(image/*)만 · 최대 10장 · 장당 10MB · 앱 임시 폴더(cache/share, 남에게 안 보임)에만 둠 · 자사 주소를 연 상태에서만 동작.
+            @android.webkit.JavascriptInterface
+            public void shareImages(String json) {
+                final String js = json == null ? "" : json;
+                runOnUiThread(() -> {
+                    String cur = web.getUrl();
+                    if (cur == null || !cur.startsWith("https://jaitpms.com/printer-monitor/")) return;
+                    startShareLocal(js);
+                });
+            }
             public void openKakao() {
                 runOnUiThread(() -> {
                     try {
@@ -389,6 +400,54 @@ public class MainActivity extends AppCompatActivity {
     /* ★ v1.8.0: 공유 — 웹에서 [{url,name,mime}] 목록을 받아 로그인 실은 채 앱 임시 폴더로 받고 시스템 공유 창을 띄움 */
     private volatile boolean sharing = false;
     private volatile String webUA = null;
+    // ★ v1.8.3: 웹이 넘겨준 사진(base64)을 임시 파일로 만들어 공유 창으로. 문구(text)가 있으면 함께 넘김(카톡이 받는지는 카톡 판단)
+    private void startShareLocal(String json) {
+        if (sharing) return;
+        sharing = true;
+        runOnUiThread(() -> Toast.makeText(this, "공유 준비 중…", Toast.LENGTH_SHORT).show());
+        new Thread(() -> {
+            ArrayList<Uri> uris = new ArrayList<>(); String err = null; String text = "";
+            try {
+                org.json.JSONObject root = new org.json.JSONObject(json);
+                text = root.optString("text", "");
+                if (text.length() > 4000) text = text.substring(0, 4000);
+                org.json.JSONArray a = root.optJSONArray("items");
+                File dir = new File(getCacheDir(), "share");
+                if (dir.isDirectory()) { File[] old = dir.listFiles(); if (old != null) for (File f : old) { try { f.delete(); } catch (Exception ignored) {} } }
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("임시 폴더를 만들 수 없습니다");
+                for (int i = 0; a != null && i < a.length() && i < 10; i++) {
+                    org.json.JSONObject o = a.getJSONObject(i);
+                    String mt = o.optString("mime", "image/jpeg");
+                    if (!mt.startsWith("image/")) continue;
+                    byte[] data = android.util.Base64.decode(o.optString("b64", ""), android.util.Base64.DEFAULT);
+                    if (data.length == 0 || data.length > 10L * 1024 * 1024) continue;
+                    File out = new File(dir, safeName(o.optString("name", "photo_" + (i + 1) + ".jpg")));
+                    try (java.io.FileOutputStream fo = new java.io.FileOutputStream(out)) { fo.write(data); }
+                    uris.add(FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", out));
+                }
+            } catch (Exception e) { err = (e.getMessage() == null ? "자료 오류" : e.getMessage()); }
+            final String fe = err; final String ft = text;
+            runOnUiThread(() -> {
+                sharing = false;
+                if (fe != null || uris.isEmpty()) { Toast.makeText(this, "공유 준비 실패: " + (fe == null ? "사진 없음" : fe), Toast.LENGTH_LONG).show(); return; }
+                try {
+                    Intent si;
+                    if (uris.size() == 1) { si = new Intent(Intent.ACTION_SEND); si.putExtra(Intent.EXTRA_STREAM, uris.get(0)); }
+                    else { si = new Intent(Intent.ACTION_SEND_MULTIPLE); si.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris); }
+                    si.setType("image/*");
+                    if (!ft.isEmpty()) si.putExtra(Intent.EXTRA_TEXT, ft);
+                    android.content.ClipData cd = android.content.ClipData.newRawUri("", uris.get(0));
+                    for (int i = 1; i < uris.size(); i++) cd.addItem(new android.content.ClipData.Item(uris.get(i)));
+                    si.setClipData(cd);
+                    si.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(si, "보고 보내기"));
+                } catch (Exception e) {
+                    Toast.makeText(this, "공유 창을 열 수 없습니다", Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
+    }
+
     private void startShare(String json) {
         if (sharing) return;
         final List<String[]> items = new ArrayList<>();
