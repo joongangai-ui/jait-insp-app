@@ -116,11 +116,42 @@ public class MainActivity extends AppCompatActivity {
             public void retry() { runOnUiThread(() -> web.loadUrl(START_URL)); }
             // ★ v1.7.0: 웹이 '앱 안 내려받기(로그인 유지)'가 되는 판인지 확인용 — 값만 돌려줌(권한·자료 접근 없음)
             @android.webkit.JavascriptInterface
-            public int saveVer() { return 2; }   // 2 = v1.8.0: 공유(카톡·문자 등) 가능
+            public int saveVer() { return 3; }   // 2 = v1.8.0: 공유(카톡·문자 등) 가능
             // ★ v1.8.0(12-03): 보고서 파일을 앱의 로그인(쿠키)으로 받아 휴대폰 '공유' 창(카톡·문자·메일 등)으로 넘김.
             //   허용: https://jaitpms.com 의 /printer-monitor/ 주소만 · 최대 5개 · 파일당 50MB. 받은 파일은 앱 임시 폴더(남에게 안 보임)에만 둠.
             @android.webkit.JavascriptInterface
             public void shareFiles(String json) { startShare(json); }
+            // ★ v1.8.2(12-07): 현장 A/S 보고 문구를 휴대폰 '공유' 창으로 바로 넘김 → 카카오톡 → 보낼 대화방을 직접 고르면 문구가 입력칸에 들어감.
+            //   글자만 넘김(파일·권한 접근 없음) · 최대 4000자 · 자사 주소(https://jaitpms.com/printer-monitor/)를 연 상태에서만 동작.
+            @android.webkit.JavascriptInterface
+            public void shareText(String text) {
+                final String t = text == null ? "" : (text.length() > 4000 ? text.substring(0, 4000) : text);
+                runOnUiThread(() -> {
+                    try {
+                        String cur = web.getUrl();
+                        if (cur == null || !cur.startsWith("https://jaitpms.com/printer-monitor/")) return;
+                        Intent s = new Intent(Intent.ACTION_SEND);
+                        s.setType("text/plain");
+                        s.putExtra(Intent.EXTRA_TEXT, t);
+                        startActivity(Intent.createChooser(s, "보고 문구 보내기"));
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "공유 창을 열지 못했습니다", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+            // ★ v1.8.2: 카카오톡 앱만 실행(문구는 웹에서 복사해 둠)
+            @android.webkit.JavascriptInterface
+            public void openKakao() {
+                runOnUiThread(() -> {
+                    try {
+                        Intent k = getPackageManager().getLaunchIntentForPackage("com.kakao.talk");
+                        if (k != null) startActivity(k);
+                        else Toast.makeText(MainActivity.this, "카카오톡이 설치되어 있지 않습니다", Toast.LENGTH_SHORT).show();
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "카카오톡을 열지 못했습니다", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
         }, "JAITApp");
 
         web.setWebChromeClient(new WebChromeClient() {
